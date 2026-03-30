@@ -1,11 +1,11 @@
-From efcdece08221fb000b3b3b38d2ae45795866b695 Mon Sep 17 00:00:00 2001
+From 9490f271cb0933af42379f51d1bc206bbdf6a761 Mon Sep 17 00:00:00 2001
 From: Marco Bulgarini <marco.bulgarini@gmail.com>
-Date: Mon, 30 Mar 2026 17:39:07 +0200
+Date: Mon, 30 Mar 2026 17:26:28 +0200
 Subject: [PATCH 3/3] arm64: dts: broadcom: add RPi 5 thermal sensor and fan
  cooling
 
 Add the BCM2712 AVS monitor / thermal sensor node to bcm2712.dtsi
-(ported from rpi-6.18.y) together with a thermal-zone that includes
+(ported from rpi-6.12.y) together with a thermal-zone that includes
 labelled trips and an empty cooling-maps node for board files to extend.
 
 In the Raspberry Pi 5 board DTS, enable rp1_pwm1 on GPIO45 and add
@@ -14,23 +14,21 @@ Raspberry Pi downstream defaults (50/60/67.5/75 C thresholds).
 
 Requires CONFIG_SENSORS_PWM_FAN=y and CONFIG_BCM2711_THERMAL=y, both
 already set in the Talos kernel config.
----
- .../boot/dts/broadcom/bcm2712-rpi-5-b.dts     | 68 +++++++++++++++++++
- arch/arm64/boot/dts/broadcom/bcm2712.dtsi     | 30 ++++++++
- 2 files changed, 98 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts b/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
-index 3e0319f..e93dcd1 100644
+index 3e0319f..52b93ee 100644
 --- a/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
 +++ b/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
-@@ -16,12 +16,21 @@
- 
- /dts-v1/;
+@@ -14,6 +14,8 @@
+  * to the included bcm2712-rpi-5-b-ovl-rp1.dts instead.
+  */
  
 +#include <dt-bindings/pwm/pwm.h>
- #include "bcm2712-rpi-5-b-ovl-rp1.dts"
++
+ /dts-v1/;
  
- / {
+ #include "bcm2712-rpi-5-b-ovl-rp1.dts"
+@@ -22,6 +24,14 @@
  	aliases {
  		ethernet0 = &rp1_eth;
  	};
@@ -45,7 +43,7 @@ index 3e0319f..e93dcd1 100644
  };
  
  &pcie2 {
-@@ -66,3 +75,62 @@
+@@ -66,3 +76,62 @@
  &rp1_usb1 {
  	status = "okay";
  };
