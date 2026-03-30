@@ -1,0 +1,237 @@
+From 5b7d4e9c2d0d4fbe3251b5cfb8ac308536a78161 Mon Sep 17 00:00:00 2001
+From: Marco Bulgarini <marco.bulgarini@gmail.com>
+Date: Mon, 30 Mar 2026 17:38:21 +0200
+Subject: [PATCH 1/3] pwm: add Raspberry Pi RP1 PWM driver
+
+Backport the RP1 PWM controller driver from the Raspberry Pi downstream
+kernel (rpi-6.18.y), ported to the mainline devm PWM API.
+
+The RP1 south-bridge on the Raspberry Pi 5 exposes two independent
+4-channel PWM blocks. Channel 3 of PWM1 drives the official 4-pin fan
+header.
+
+Changes from downstream:
+- Drop of_xlate (mainline core auto-assigns of_pwm_xlate_with_flags)
+- Drop manual clk_disable_unprepare (devm_clk_get_enabled handles it)
+- Drop remove callback (fully devm-managed)
+- Namespace register defines with RP1_ prefix
+
+Original author: Naushir Patuck <naush@raspberrypi.com>
+---
+ drivers/pwm/Kconfig   |   9 +++
+ drivers/pwm/Makefile  |   1 +
+ drivers/pwm/pwm-rp1.c | 170 ++++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 180 insertions(+)
+ create mode 100644 drivers/pwm/pwm-rp1.c
+
+diff --git a/drivers/pwm/Kconfig b/drivers/pwm/Kconfig
+index c2fd3f4..0432773 100644
+--- a/drivers/pwm/Kconfig
++++ b/drivers/pwm/Kconfig
+@@ -563,6 +563,15 @@ config PWM_RASPBERRYPI_POE
+ 	  Enable Raspberry Pi firmware controller PWM bus used to control the
+ 	  official RPI PoE hat
+ 
++config PWM_RP1
++	tristate "RP1 PWM support"
++	depends on ARCH_BCM2835 || COMPILE_TEST
++	help
++	  PWM framework driver for the PWM blocks on the Raspberry Pi RP1
++	  south-bridge, found on the Raspberry Pi 5.
++
++	  To compile this driver as a module, choose M here.
++
+ config PWM_RENESAS_RCAR
+ 	tristate "Renesas R-Car PWM support"
+ 	depends on ARCH_RENESAS || COMPILE_TEST
+diff --git a/drivers/pwm/Makefile b/drivers/pwm/Makefile
+index dfa8b49..b87ddac 100644
+--- a/drivers/pwm/Makefile
++++ b/drivers/pwm/Makefile
+@@ -50,6 +50,7 @@ obj-$(CONFIG_PWM_OMAP_DMTIMER)	+= pwm-omap-dmtimer.o
+ obj-$(CONFIG_PWM_PCA9685)	+= pwm-pca9685.o
+ obj-$(CONFIG_PWM_PXA)		+= pwm-pxa.o
+ obj-$(CONFIG_PWM_RASPBERRYPI_POE)	+= pwm-raspberrypi-poe.o
++obj-$(CONFIG_PWM_RP1)		+= pwm-rp1.o
+ obj-$(CONFIG_PWM_RENESAS_RCAR)	+= pwm-rcar.o
+ obj-$(CONFIG_PWM_RENESAS_RZG2L_GPT)	+= pwm-rzg2l-gpt.o
+ obj-$(CONFIG_PWM_RENESAS_RZ_MTU3)	+= pwm-rz-mtu3.o
+diff --git a/drivers/pwm/pwm-rp1.c b/drivers/pwm/pwm-rp1.c
+new file mode 100644
+index 0000000..ca6a933
+--- /dev/null
++++ b/drivers/pwm/pwm-rp1.c
+@@ -0,0 +1,170 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Raspberry Pi RP1 PWM driver
++ *
++ * Copyright (C) 2023 Raspberry Pi Ltd.
++ * Author: Naushir Patuck <naush@raspberrypi.com>
++ *
++ * Based on the pwm-bcm2835 driver by Bart Tanghe.
++ */
++
++#include <linux/bitops.h>
++#include <linux/clk.h>
++#include <linux/err.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/pwm.h>
++
++#define RP1_PWM_GLOBAL_CTRL	0x000
++#define RP1_PWM_CHANNEL_CTRL(x)	(0x014 + ((x) * 16))
++#define RP1_PWM_RANGE(x)	(0x018 + ((x) * 16))
++#define RP1_PWM_DUTY(x)	(0x020 + ((x) * 16))
++
++/* Bit 8: FIFO_POP_MASK, Bit 0: trailing-edge M/S modulation */
++#define RP1_PWM_CHANNEL_DEFAULT	(BIT(8) | BIT(0))
++#define RP1_PWM_CHANNEL_ENABLE(x)	BIT(x)
++#define RP1_PWM_POLARITY	BIT(3)
++#define RP1_PWM_SET_UPDATE	BIT(31)
++#define RP1_PWM_MODE_MASK	GENMASK(1, 0)
++
++#define RP1_PWM_NUM_CHANNELS	4
++
++struct rp1_pwm {
++	void __iomem *base;
++	struct clk *clk;
++};
++
++static inline struct rp1_pwm *to_rp1_pwm(struct pwm_chip *chip)
++{
++	return pwmchip_get_drvdata(chip);
++}
++
++static void rp1_pwm_latch(struct rp1_pwm *pc)
++{
++	u32 val;
++
++	val = readl(pc->base + RP1_PWM_GLOBAL_CTRL);
++	writel(val | RP1_PWM_SET_UPDATE, pc->base + RP1_PWM_GLOBAL_CTRL);
++}
++
++static int rp1_pwm_request(struct pwm_chip *chip, struct pwm_device *pwm)
++{
++	struct rp1_pwm *pc = to_rp1_pwm(chip);
++
++	writel(RP1_PWM_CHANNEL_DEFAULT,
++	       pc->base + RP1_PWM_CHANNEL_CTRL(pwm->hwpwm));
++	return 0;
++}
++
++static void rp1_pwm_free(struct pwm_chip *chip, struct pwm_device *pwm)
++{
++	struct rp1_pwm *pc = to_rp1_pwm(chip);
++	u32 val;
++
++	val = readl(pc->base + RP1_PWM_CHANNEL_CTRL(pwm->hwpwm));
++	val &= ~RP1_PWM_MODE_MASK;
++	writel(val, pc->base + RP1_PWM_CHANNEL_CTRL(pwm->hwpwm));
++	rp1_pwm_latch(pc);
++}
++
++static int rp1_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm,
++			  const struct pwm_state *state)
++{
++	struct rp1_pwm *pc = to_rp1_pwm(chip);
++	unsigned long clk_rate;
++	unsigned long clk_period;
++	u32 val;
++
++	clk_rate = clk_get_rate(pc->clk);
++	if (!clk_rate)
++		return -EINVAL;
++
++	/* clk_period in ns */
++	clk_period = DIV_ROUND_CLOSEST(NSEC_PER_SEC, clk_rate);
++
++	/* Set duty cycle */
++	writel(DIV_ROUND_CLOSEST(state->duty_cycle, clk_period),
++	       pc->base + RP1_PWM_DUTY(pwm->hwpwm));
++
++	/* Set period (range) */
++	writel(DIV_ROUND_CLOSEST(state->period, clk_period),
++	       pc->base + RP1_PWM_RANGE(pwm->hwpwm));
++
++	/* Set polarity */
++	val = readl(pc->base + RP1_PWM_CHANNEL_CTRL(pwm->hwpwm));
++	if (state->polarity == PWM_POLARITY_NORMAL)
++		val &= ~RP1_PWM_POLARITY;
++	else
++		val |= RP1_PWM_POLARITY;
++	writel(val, pc->base + RP1_PWM_CHANNEL_CTRL(pwm->hwpwm));
++
++	/* Enable / disable */
++	val = readl(pc->base + RP1_PWM_GLOBAL_CTRL);
++	if (state->enabled)
++		val |= RP1_PWM_CHANNEL_ENABLE(pwm->hwpwm);
++	else
++		val &= ~RP1_PWM_CHANNEL_ENABLE(pwm->hwpwm);
++	writel(val, pc->base + RP1_PWM_GLOBAL_CTRL);
++
++	rp1_pwm_latch(pc);
++
++	return 0;
++}
++
++static const struct pwm_ops rp1_pwm_ops = {
++	.request = rp1_pwm_request,
++	.free = rp1_pwm_free,
++	.apply = rp1_pwm_apply,
++};
++
++static int rp1_pwm_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct pwm_chip *chip;
++	struct rp1_pwm *pc;
++	int ret;
++
++	chip = devm_pwmchip_alloc(dev, RP1_PWM_NUM_CHANNELS, sizeof(*pc));
++	if (IS_ERR(chip))
++		return PTR_ERR(chip);
++
++	pc = to_rp1_pwm(chip);
++
++	pc->base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(pc->base))
++		return PTR_ERR(pc->base);
++
++	pc->clk = devm_clk_get_enabled(dev, NULL);
++	if (IS_ERR(pc->clk))
++		return dev_err_probe(dev, PTR_ERR(pc->clk),
++				     "clock not found\n");
++
++	chip->ops = &rp1_pwm_ops;
++
++	ret = devm_pwmchip_add(dev, chip);
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "failed to add pwmchip\n");
++
++	return 0;
++}
++
++static const struct of_device_id rp1_pwm_of_match[] = {
++	{ .compatible = "raspberrypi,rp1-pwm" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, rp1_pwm_of_match);
++
++static struct platform_driver rp1_pwm_driver = {
++	.driver = {
++		.name = "rp1-pwm",
++		.of_match_table = rp1_pwm_of_match,
++	},
++	.probe = rp1_pwm_probe,
++};
++module_platform_driver(rp1_pwm_driver);
++
++MODULE_AUTHOR("Naushir Patuck <naush@raspberrypi.com>");
++MODULE_DESCRIPTION("Raspberry Pi RP1 PWM driver");
++MODULE_LICENSE("GPL");
+-- 
+2.51.2
+

@@ -1,0 +1,66 @@
+From 92b94a648ac3ca9686649766d6724df31a2526f8 Mon Sep 17 00:00:00 2001
+From: Marco Bulgarini <marco.bulgarini@gmail.com>
+Date: Mon, 30 Mar 2026 17:38:33 +0200
+Subject: [PATCH 2/3] arm64: dts: broadcom: add RP1 PWM nodes and pinctrl
+
+Add the two RP1 PWM controller nodes (pwm0 at 0x40098000, pwm1 at
+0x4009c000) to rp1-common.dtsi, along with the pinctrl state for
+PWM1 channel 3 on GPIO45 (used by the Raspberry Pi 5 fan header).
+
+Clock constants RP1_CLK_PWM0/PWM1 already exist in mainline
+include/dt-bindings/clock/raspberrypi,rp1-clocks.h.
+
+Addresses taken from the Raspberry Pi downstream rp1.dtsi (rpi-6.18.y),
+adapted to the mainline rp1-common.dtsi address cell layout.
+---
+ arch/arm64/boot/dts/broadcom/rp1-common.dtsi | 27 ++++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/broadcom/rp1-common.dtsi b/arch/arm64/boot/dts/broadcom/rp1-common.dtsi
+index 5a815c3..15fbf2a 100644
+--- a/arch/arm64/boot/dts/broadcom/rp1-common.dtsi
++++ b/arch/arm64/boot/dts/broadcom/rp1-common.dtsi
+@@ -33,6 +33,13 @@ pci_ep_bus: pci-ep-bus@1 {
+ 		      <0x00 0x400f0000  0x0 0xc000>;
+ 		gpio-controller;
+ 		#gpio-cells = <2>;
++
++		rp1_pwm1_gpio45: rp1-pwm1-gpio45-state {
++			function = "pwm1";
++			pins = "gpio45";
++			bias-pull-down;
++		};
++
+ 		interrupt-controller;
+ 		#interrupt-cells = <2>;
+ 		interrupts = <0 IRQ_TYPE_LEVEL_HIGH>,
+@@ -40,6 +47,26 @@ pci_ep_bus: pci-ep-bus@1 {
+ 			     <2 IRQ_TYPE_LEVEL_HIGH>;
+ 	};
+ 
++	rp1_pwm0: pwm@40098000 {
++		compatible = "raspberrypi,rp1-pwm";
++		reg = <0x00 0x40098000  0x0 0x100>;
++		#pwm-cells = <3>;
++		clocks = <&rp1_clocks RP1_CLK_PWM0>;
++		assigned-clocks = <&rp1_clocks RP1_CLK_PWM0>;
++		assigned-clock-rates = <50000000>;
++		status = "disabled";
++	};
++
++	rp1_pwm1: pwm@4009c000 {
++		compatible = "raspberrypi,rp1-pwm";
++		reg = <0x00 0x4009c000  0x0 0x100>;
++		#pwm-cells = <3>;
++		clocks = <&rp1_clocks RP1_CLK_PWM1>;
++		assigned-clocks = <&rp1_clocks RP1_CLK_PWM1>;
++		assigned-clock-rates = <50000000>;
++		status = "disabled";
++	};
++
+ 	rp1_eth: ethernet@40100000 {
+ 		compatible = "raspberrypi,rp1-gem";
+ 		reg = <0x00 0x40100000  0x0 0x4000>;
+-- 
+2.51.2
+

@@ -1,0 +1,159 @@
+From efcdece08221fb000b3b3b38d2ae45795866b695 Mon Sep 17 00:00:00 2001
+From: Marco Bulgarini <marco.bulgarini@gmail.com>
+Date: Mon, 30 Mar 2026 17:39:07 +0200
+Subject: [PATCH 3/3] arm64: dts: broadcom: add RPi 5 thermal sensor and fan
+ cooling
+
+Add the BCM2712 AVS monitor / thermal sensor node to bcm2712.dtsi
+(ported from rpi-6.18.y) together with a thermal-zone that includes
+labelled trips and an empty cooling-maps node for board files to extend.
+
+In the Raspberry Pi 5 board DTS, enable rp1_pwm1 on GPIO45 and add
+a pwm-fan node wired into a five-step active cooling map matching the
+Raspberry Pi downstream defaults (50/60/67.5/75 C thresholds).
+
+Requires CONFIG_SENSORS_PWM_FAN=y and CONFIG_BCM2711_THERMAL=y, both
+already set in the Talos kernel config.
+---
+ .../boot/dts/broadcom/bcm2712-rpi-5-b.dts     | 68 +++++++++++++++++++
+ arch/arm64/boot/dts/broadcom/bcm2712.dtsi     | 30 ++++++++
+ 2 files changed, 98 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts b/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
+index 3e0319f..e93dcd1 100644
+--- a/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
++++ b/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
+@@ -16,12 +16,21 @@
+ 
+ /dts-v1/;
+ 
++#include <dt-bindings/pwm/pwm.h>
+ #include "bcm2712-rpi-5-b-ovl-rp1.dts"
+ 
+ / {
+ 	aliases {
+ 		ethernet0 = &rp1_eth;
+ 	};
++
++	fan: cooling-fan {
++		compatible = "pwm-fan";
++		status = "okay";
++		#cooling-cells = <2>;
++		cooling-levels = <0 75 125 175 250>;
++		pwms = <&rp1_pwm1 3 41566 PWM_POLARITY_INVERTED>;
++	};
+ };
+ 
+ &pcie2 {
+@@ -66,3 +75,62 @@
+ &rp1_usb1 {
+ 	status = "okay";
+ };
++
++&rp1_pwm1 {
++	status = "okay";
++	pinctrl-0 = <&rp1_pwm1_gpio45>;
++	pinctrl-names = "default";
++};
++
++&thermal_trips {
++	cpu_tepid: cpu-tepid {
++		temperature = <50000>;
++		hysteresis = <5000>;
++		type = "active";
++	};
++
++	cpu_warm: cpu-warm {
++		temperature = <60000>;
++		hysteresis = <5000>;
++		type = "active";
++	};
++
++	cpu_hot: cpu-hot {
++		temperature = <67500>;
++		hysteresis = <5000>;
++		type = "active";
++	};
++
++	cpu_vhot: cpu-vhot {
++		temperature = <75000>;
++		hysteresis = <5000>;
++		type = "active";
++	};
++};
++
++&cooling_maps {
++	tepid {
++		trip = <&cpu_tepid>;
++		cooling-device = <&fan 1 1>;
++	};
++
++	warm {
++		trip = <&cpu_warm>;
++		cooling-device = <&fan 2 2>;
++	};
++
++	hot {
++		trip = <&cpu_hot>;
++		cooling-device = <&fan 3 3>;
++	};
++
++	vhot {
++		trip = <&cpu_vhot>;
++		cooling-device = <&fan 4 4>;
++	};
++
++	melt {
++		trip = <&cpu_crit>;
++		cooling-device = <&fan 4 4>;
++	};
++};
+diff --git a/arch/arm64/boot/dts/broadcom/bcm2712.dtsi b/arch/arm64/boot/dts/broadcom/bcm2712.dtsi
+index 205b87f..ea7ef14 100644
+--- a/arch/arm64/boot/dts/broadcom/bcm2712.dtsi
++++ b/arch/arm64/boot/dts/broadcom/bcm2712.dtsi
+@@ -303,6 +303,17 @@
+ 			 */
+ 		};
+ 
++		avs_monitor: avs-monitor@7d542000 {
++			compatible = "brcm,bcm2711-avs-monitor",
++				     "syscon", "simple-mfd";
++			reg = <0x7d542000 0xf00>;
++
++			thermal: thermal@0 {
++				compatible = "brcm,bcm2711-thermal";
++				#thermal-sensor-cells = <0>;
++			};
++		};
++
+ 		sdio2: mmc@1100000 {
+ 			compatible = "brcm,bcm2712-sdhci",
+ 				     "brcm,sdhci-brcmstb";
+@@ -668,4 +679,23 @@
+ 		interrupts = <2>, <9>, <16>;
+ 		interrupt-names = "ch0-eof", "ch1-eof", "ch2-eof";
+ 	};
++
++	thermal-zones {
++		cpu_thermal: cpu-thermal {
++			polling-delay-passive = <1000>;
++			polling-delay = <1000>;
++			thermal-sensors = <&thermal>;
++
++			thermal_trips: trips {
++				cpu_crit: cpu-crit {
++					temperature = <110000>;
++					hysteresis = <0>;
++					type = "critical";
++				};
++			};
++
++			cooling_maps: cooling-maps {
++			};
++		};
++	};
+ };
+-- 
+2.51.2
+
